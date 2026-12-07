@@ -4,10 +4,12 @@ from collections.abc import Iterable, Iterator
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 MAX_TEXT_CHARS = 1_000_000
 MAX_PPTX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+DOCUMENT_SUFFIXES = frozenset({".pdf", ".pptx", ".txt", ".md", ".markdown", ".docx"})
 
 
 class ExtractionError(ValueError):
@@ -70,6 +72,26 @@ def _pptx_sections(path: Path) -> tuple[int, Iterator[tuple[str, str]]]:
     return len(presentation.slides), slides()
 
 
+def _extra_sections(path: Path) -> tuple[int, Iterator[tuple[str, str]]]:
+    if path.suffix.lower() == ".docx":
+        # Parse only the document XML; do not extract ZIP paths or follow relationships.
+        ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        with ZipFile(path) as archive:
+            part = archive.getinfo("word/document.xml")
+            if part.file_size > 10 * 1024 * 1024:
+                raise ExtractionError("DOCX document XML exceeds the 10 MiB limit.")
+            with archive.open(part) as handle:
+                root = ElementTree.parse(handle).getroot()
+        text = "\n".join(
+            "".join(node.text or "" for node in paragraph.iter(f"{ns}t"))
+            for paragraph in root.iter(f"{ns}p")
+        )
+    else:
+        with path.open(encoding="utf-8-sig", errors="replace") as handle:
+            text = handle.read(MAX_TEXT_CHARS + 1)
+    return 1, iter(((text, ""),))
+
+
 def extract_document(path: Path, *, max_pages: int = 300) -> dict[str, Any]:
     """Extract numbered PDF pages or PPTX slides and speaker notes.
 
@@ -77,17 +99,22 @@ def extract_document(path: Path, *, max_pages: int = 300) -> dict[str, Any]:
     explicitly report blank sections and truncation. No OCR is performed, and
     diagrams, equations, and reading order may need review against the original.
     """
-    require_extractors()
+    suffix = path.suffix.lower()
+    if suffix in (".pdf", ".pptx"):
+        require_extractors()
     if max_pages <= 0:
         raise ValueError("max_pages must be positive.")
-    if path.suffix.lower() not in (".pdf", ".pptx"):
-        raise ExtractionError("Only PDF and PPTX documents are supported.")
+    if suffix not in DOCUMENT_SUFFIXES:
+        raise ExtractionError("Unsupported document format.")
     # Keep local filesystem failures distinct from a malformed document.
     if not path.is_file():
         raise FileNotFoundError(path)
     try:
-        kind = "page" if path.suffix.lower() == ".pdf" else "slide"
-        total, source = _pdf_sections(path) if kind == "page" else _pptx_sections(path)
+        kind, extractor = {
+            ".pdf": ("page", _pdf_sections),
+            ".pptx": ("slide", _pptx_sections),
+        }.get(suffix, ("document", _extra_sections))
+        total, source = extractor(path)
         warnings = []
         if total > max_pages:
             warnings.append(

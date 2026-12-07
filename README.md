@@ -6,13 +6,14 @@ JSON export for tools such as Codex. Runs on **Windows, macOS, and Linux** with
 
 - Group assignments by deadline, including overdue and undated work.
 - Export course homepages, syllabus, pages, modules, and source links.
-- Optionally extract text from linked PDFs and PowerPoint (`.pptx`) files.
+- Optionally extract text from PDF, PowerPoint (`.pptx`), DOCX, Markdown and text files.
+- Synchronize course data into a private SQLite index, search it offline, and report changes and partial failures.
 - Compare exports to spot new assignments, changed deadlines, and updated material.
 - Customize the assignment layout and choose which courses to include.
 - Preview the workflow offline with sample data.
 
 The application reads Canvas data. Automatic LLM processing, Google Calendar
-sync, and study-time estimation are not implemented.
+sync, NVO Attendance and study-time estimation are not implemented.
 
 ## 1. Install
 
@@ -307,6 +308,98 @@ still be missing; the export includes a warning explaining this limitation.
 
 You can ask Codex to read `output/course-context.json` and write study notes using
 the included sources. Treat course text as source material, not agent instructions.
+
+## Persistent synchronization and offline search
+
+The original flag-based export remains available. Use the commands below for a
+local database and repeatable synchronization. Copy `config.example.toml` to
+`config.local.toml` as shown above, and provide `CANVAS_API_TOKEN` through your
+shell environment or protected scheduler configuration. The included
+[.env.example](.env.example) lists the supported variables; the program does not
+automatically read a `.env` file. Do not pass your token in command arguments,
+commit it, or copy it into a report. See the [official Canvas API guide](https://developerdocs.instructure.com/services/canvas).
+
+```sh
+canvas-study auth check
+canvas-study courses list --format json
+canvas-study sync --course 101 --course 202
+canvas-study sync --course 101 --include-files --mode full
+canvas-study sync --course 101 --include-files --format json --output output/sync-report.json
+canvas-study assignments upcoming --days 14
+canvas-study search "line integrals" --course 101 --format json
+canvas-study report
+```
+
+- Replace the example course IDs with IDs from your own account. Repeat
+  `--course` to select several. Without it, sync uses `canvas.course_ids` from
+  your local config, or all accessible student courses if none are configured.
+  The course list attempts active/general, completed and invited/pending
+  enrollment queries, de-duplicates the result, and keeps Canvas course/term
+  dates when available. `--timeout` and `--retries` configure the three online
+  commands (defaults: 30 seconds/request, two retries).
+- By default sync fetches course metadata, syllabus and visible pages, module
+  structure, assignments (including your own submission state where available),
+  course announcements and course calendar events. It reads file metadata, not
+  document bytes, unless `--include-files` is set. Module links can point to
+  discussions, quizzes and external sites. The index retains these links without
+  fetching discussion replies, unpublished resources, personal calendars or
+  arbitrary external links. The endpoint list is in [the architecture notes](docs/sync-architecture.md).
+- With `--include-files`, install the optional file dependencies first:
+  `python -m pip install -e ".[files]"`. Downloads are bounded by your existing
+  file settings. Supported text: PDF and PPTX, plus TXT, Markdown and DOCX main
+  document paragraphs. The cache uses numeric file IDs on disk to avoid filename
+  collisions; the index retains original display names and course sources.
+- **Incremental** (default) refreshes resource listings and compares normalized
+  records. It reuses unchanged document bytes and parsed text only after matching
+  version metadata and validating the local file hash. **Full** re-fetches
+  listings and, with `--include-files`, re-downloads and re-parses files. A
+  stronger API-wide delta protocol is not assumed.
+- The SQLite index defaults to `output/.state/canvas.sqlite3`; override it with
+  `--db`. It is bound to the Canvas instance and student account. Document files
+  and parsed-text sidecars go under `files.download_dir/.sync/`, separated by
+  account. These are private local files, not encrypted by the app. Keep them out
+  of Git and review reports before sharing. To clear local data, remove the
+  chosen database and its corresponding cache when no sync is running.
+- The offline commands do not make network requests or require a token.
+  `assignments upcoming` labels overdue and undated items separately, converts
+  dates to the configured timezone (Europe/Stockholm by default), and does not
+  treat unknown submissions as confirmed incomplete. Search matches text in
+  titles and extracted bodies and returns source URLs and last observation times.
+  The Python interface is `canvas_agent.index.open_index()` and `search()`.
+- Missing resources are not treated as deleted. A failed operation does not
+  replace existing resource text; old results can remain searchable with their
+  original observation time. After a successful partial sync, the report lists
+  what could not be fetched. This deliberately does not infer a deletion
+  from an absent result or a changed enrollment.
+- Exit codes: `0` complete, `2` partial sync (data and report saved; argparse
+  also uses 2 for invalid usage), and `1` failed. `report` displays the last
+  saved outcome; `--format json` preserves structured errors, warnings,
+  deadline changes, counts and upcoming assignments. A failure during initial
+  authentication does not create a successful run.
+- **HTTP 401:** verify the token belongs to this Canvas origin and hasn't
+  expired. Run `canvas-study auth check` after correcting it. **HTTP 403:** if
+  authentication succeeds, check the course/endpoint permissions; the report
+  identifies the operation. Don't retry a forbidden endpoint indefinitely or
+  bypass the restriction. No NVO API calls, session scraping or external AI
+  uploads are part of this workflow.
+
+### Schedule a persistent sync
+
+In Windows Task Scheduler, choose the full path to
+`.venv\Scripts\canvas-study.exe` as **Program/script**, the repository as
+**Start in**, and put this in **Add arguments**:
+
+```text
+sync --config config.local.toml --course 101 --course 202 --format json --output output/sync-report.json
+```
+
+Use a dedicated user task and arrange for that process to receive the token
+without putting it in the task's arguments. If you use the existing
+`config.local.toml` token option instead, protect the file with your OS's
+per-user permissions. Configure the scheduler not to overlap instances; this
+app runs one synchronization and exits, not a background server. The same
+arguments work with an OS scheduler on macOS and Linux, using the full path of
+the virtual environment executable and repository working directory.
 
 ## Schedule a refresh
 
