@@ -146,7 +146,7 @@ def prepare(
                 else "No due date",
                 "status": "excused"
                 if submission.get("excused")
-                else submission.get("workflow_state", "unsubmitted"),
+                else submission.get("workflow_state") or "unknown",
                 "completed": completed,
                 "group": _group_label(due, completed, now, zone),
                 "points": item.get("points_possible"),

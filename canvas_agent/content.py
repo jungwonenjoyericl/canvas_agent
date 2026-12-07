@@ -64,6 +64,8 @@ def demo_course_content() -> list[JsonObject]:
 
 
 def _safe_url(value: str) -> str:
+    if not isinstance(value, str):
+        return ""
     try:
         parsed = urlsplit(value)
         if (
@@ -128,6 +130,7 @@ class _ContentParser(HTMLParser):
 
 def _body(html: str, source_url: str) -> JsonObject:
     parser = _ContentParser(source_url)
+    html = html if isinstance(html, str) else ""
     parser.feed(html)
     parser.close()
     paragraphs = [" ".join(line.split()) for line in "".join(parser.parts).splitlines()]
@@ -151,7 +154,9 @@ def _page(page: JsonObject, course_url: str) -> JsonObject:
         "url": url,
         "updated_at": page.get("updated_at"),
         "status": "locked" if locked else "unavailable" if unavailable else "available",
-        "lock_explanation": plain_text(page.get("lock_explanation") or ""),
+        "lock_explanation": plain_text(page.get("lock_explanation") or "")
+        if isinstance(page.get("lock_explanation"), str)
+        else "",
         "body": _body("" if locked or unavailable else page.get("body") or "", url),
     }
 
