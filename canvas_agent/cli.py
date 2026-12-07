@@ -14,6 +14,8 @@ from .extraction import require_extractors
 from .files import add_demo_files, add_file_content
 from .planner import prepare, render_markdown
 from .storage import write_json, write_output
+from .sync_cli import COMMANDS
+from .sync_cli import main as sync_main
 
 
 def demo_assignments(now: datetime) -> list[JsonObject]:
@@ -46,7 +48,8 @@ def demo_assignments(now: datetime) -> list[JsonObject]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Turn Canvas assignments into a personal study plan."
+        description="Turn Canvas assignments into a personal study plan.",
+        epilog="Persistent commands: auth, courses, sync, assignments, search, report. Run COMMAND --help for details.",
     )
     parser.add_argument("--config", type=Path, default=Path("config.local.toml"))
     parser.add_argument(
@@ -66,7 +69,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--include-files",
         action="store_true",
-        help="Download linked PDFs/PPTX and extract their text (includes course content)",
+        help="Download supported linked documents and extract their text (includes course content)",
     )
     parser.add_argument(
         "--changes",
@@ -93,6 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     argparse handles help and invalid arguments with its standard exit codes.
     Generated data goes to stdout unless --output is set; diagnostics use stderr.
     """
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in COMMANDS:
+        return sync_main(argv)
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.refresh_files and not args.include_files:
