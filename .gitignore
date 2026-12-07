@@ -9,3 +9,6 @@ dist/
 .env.*
 config.local.toml
 output/
+!.env.example
+*.sqlite3
+*.sqlite3-*
